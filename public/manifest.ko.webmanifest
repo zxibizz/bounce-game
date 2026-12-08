@@ -1,0 +1,26 @@
+{
+  "name": "바운스",
+  "short_name": "바운스",
+  "description": "튕기는 공으로 그림을 깨 보세요: 광고 없음, 오프라인 지원",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1a1648",
+  "theme_color": "#2a1f66",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
