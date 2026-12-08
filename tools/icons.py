@@ -19,10 +19,10 @@ JS = '''async ([size, inner]) => {
   const cv = document.createElement('canvas'); cv.width = cv.height = size;
   const ctx = cv.getContext('2d');
   const bg = ctx.createLinearGradient(0, 0, 0, size);
-  bg.addColorStop(0, '#3a2a86'); bg.addColorStop(1, '#141238');
+  bg.addColorStop(0, '#17323b'); bg.addColorStop(1, '#080e1c');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, size, size);
   const glow = (x, y, r, col) => { const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2); };
-  glow(size * 0.15, size * 0.1, size * 0.7, 'rgba(255,80,170,.35)');
+  glow(size * 0.15, size * 0.1, size * 0.7, 'rgba(40,200,190,.3)');
   const u = (size * inner) / 2, X = (x) => size / 2 + x * u, Y = (y) => size / 2 + y * u;
   // three rows of bricks, one missing
   const rows = [['p', 'r', 'o'], ['y', null, 'l'], ['c', 'b', 'v']];
@@ -38,23 +38,23 @@ JS = '''async ([size, inner]) => {
   const sh = [[-0.14, -0.52, 0.4, 'y'], [0.13, -0.47, -0.6, 'l'], [0.02, -0.38, 0.9, 'p'], [-0.2, -0.36, -0.2, 'c']];
   for (const [x, y, a, k] of sh) { ctx.save(); ctx.translate(X(x), Y(y + 0.05)); ctx.rotate(a); ctx.fillStyle = PALETTE[k]; ctx.fillRect(-u * 0.06, -u * 0.04, u * 0.12, u * 0.08); ctx.restore(); }
   // the ball with its trail, going up into the gap
-  for (let i = 5; i >= 1; i--) { ctx.globalAlpha = 0.34 - i * 0.055; ctx.fillStyle = '#bfe4ff'; ctx.beginPath(); ctx.arc(X(0.05 * i), Y(0.42 + 0.06 * i), u * (0.14 - i * 0.015), 0, Math.PI * 2); ctx.fill(); }
+  for (let i = 5; i >= 1; i--) { ctx.globalAlpha = 0.34 - i * 0.055; ctx.fillStyle = '#8ff5ee'; ctx.beginPath(); ctx.arc(X(0.05 * i), Y(0.42 + 0.06 * i), u * (0.14 - i * 0.015), 0, Math.PI * 2); ctx.fill(); }
   ctx.globalAlpha = 1;
   const bx = X(0.0), by = Y(0.4), br = u * 0.15;
-  glow(bx, by, br * 3, 'rgba(140,210,255,.8)');
+  glow(bx, by, br * 3, 'rgba(60,230,230,.7)');
   const bg2 = ctx.createRadialGradient(bx - br * 0.35, by - br * 0.4, br * 0.1, bx, by, br);
-  bg2.addColorStop(0, '#fff'); bg2.addColorStop(0.45, '#e8f6ff'); bg2.addColorStop(1, '#7cc8ff');
+  bg2.addColorStop(0, '#fff'); bg2.addColorStop(0.45, '#9ff7ef'); bg2.addColorStop(1, '#1597b5');
   ctx.fillStyle = bg2; ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
   // the paddle
   const px = X(-0.55), py = Y(0.78), pw = 1.1 * u, ph = 0.2 * u;
-  glow(X(0), py + ph / 2, pw * 0.7, 'rgba(120,200,255,.45)');
+  glow(X(0), py + ph / 2, pw * 0.7, 'rgba(40,220,220,.4)');
   const rr = (x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
   const body = ctx.createLinearGradient(0, py, 0, py + ph);
-  body.addColorStop(0, '#e6f6ff'); body.addColorStop(0.35, '#6ec1ff'); body.addColorStop(1, '#2753c9');
+  body.addColorStop(0, '#9efff9'); body.addColorStop(0.35, '#38ebe8'); body.addColorStop(1, '#075d8f');
   rr(px, py, pw, ph, ph / 2); ctx.fillStyle = body; ctx.fill();
   ctx.save(); rr(px, py, pw, ph, ph / 2); ctx.clip();
   const cg = ctx.createLinearGradient(0, py, 0, py + ph);
-  cg.addColorStop(0, '#ffe3f0'); cg.addColorStop(0.4, '#ff6fb4'); cg.addColorStop(1, '#b8287a');
+  cg.addColorStop(0, '#ffb9c8'); cg.addColorStop(0.4, '#ff5f91'); cg.addColorStop(1, '#9d1b42');
   ctx.fillStyle = cg; ctx.fillRect(px, py, pw * 0.2, ph); ctx.fillRect(px + pw * 0.8, py, pw * 0.2, ph);
   ctx.fillStyle = 'rgba(255,255,255,.55)'; rr(px + ph * 0.3, py + ph * 0.12, pw - ph * 0.6, ph * 0.28, ph * 0.14); ctx.fill();
   ctx.restore();
