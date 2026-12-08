@@ -159,14 +159,14 @@ export class Game {
     this.stepShots();
     this.stepDrops();
     this.stepBooms();
-    if (this.left === 0 && !this.over) {
+    if (this.left === 0 && !this.booms.length && !this.over) {   // (a last bomb still goes off)
       this.state = 'won';
       this.events.push({ type: 'won', stars: this.stars });
     }
   }
 
   ballLost() {
-    this.drops.length = 0; this.shots.length = 0;
+    this.shots.length = 0;   // (bonuses on their way keep falling: a life just above the paddle is still caught)
     for (const k in this.fx) this.fx[k] = 0;
     if (!this.endless) { this.lost++; this.lives--; }
     if (this.lives <= 0) { this.state = 'failed'; this.events.push({ type: 'failed' }); return; }
@@ -182,7 +182,7 @@ export class Game {
     else if (b.x > W - b.r) { b.x = W - b.r; b.dx = -Math.abs(b.dx); wall = true; }
     if (b.y < b.r) { b.y = b.r; b.dy = Math.abs(b.dy); wall = true; }
     if (wall) {
-      // a ball that has hit nothing for a long while gets a small turn at a wall, so it never loops for ever
+      // a ball that has broken nothing for a long while gets a small turn at a wall or the paddle, so it never loops for ever
       if (this.quiet > 10) { this.turn(b, (this.rand() - 0.5) * 0.35); this.quiet = 6; }
       this.events.push({ type: 'wall', x: b.x, y: b.y });
     }
@@ -192,7 +192,7 @@ export class Game {
       const k = clamp((b.x - p.x) / (p.w / 2 + b.r * 0.5), -1, 1);
       const a = k * MAX_ANGLE;
       b.dx = Math.sin(a); b.dy = -Math.cos(a); b.y = PY - b.r;
-      this.quiet = 0;
+      if (this.quiet > 10) { this.turn(b, (this.rand() - 0.5) * 0.35); this.quiet = 6; }   // a paddle-and-steel loop
       this.events.push({ type: 'paddle', x: b.x, k });
     }
     // the shield along the bottom

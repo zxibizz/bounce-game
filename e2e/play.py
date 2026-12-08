@@ -37,6 +37,11 @@ def main():
         page.wait_for_timeout(500)
         page.screenshot(path=str(OUT / 'serve.png'))
         c.ok(page.evaluate('__bounce.game.level') == 0 and page.evaluate('__bounce.game.state') == 'serve', 'play: level 1, the ball on the paddle')
+        bad = page.evaluate('''async () => { const ctx = new AudioContext(), bad = [];
+          for (const id of ['glass1', 'glass2', 'glass3', 'glass4', 'crack', 'steel', 'paddle', 'wall', 'boom', 'take', 'zap', 'launch', 'shatter'])
+            try { const b = await ctx.decodeAudioData(await (await fetch(`sfx/${id}.wav`)).arrayBuffer()); if (b.duration < 0.01) bad.push(id); } catch (e) { bad.push(id); }
+          return bad; }''')
+        c.ok(not bad, 'the recordings load and decode: ' + ', '.join(bad))
 
         cdp = ctx.new_cdp_session(page)
         touch = lambda kind, px, py: cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': [] if kind == 'touchEnd' else [{'x': px, 'y': py}]})

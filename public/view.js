@@ -5,6 +5,7 @@
 // per size. No shaking of the picture (on a phone it reads as a lag): hits show as flashes, shards and rings.
 import { W, H, BH, PY, PH, SHIELD_Y, DROP_W, DROP_H, TIMES, PALETTE } from './core.js';
 
+const TRAIL = 8;
 const FONT = '800 {s}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const ease = (k) => 1 - (1 - k) * (1 - k);
@@ -267,7 +268,8 @@ export function createView() {
   }
 
   // ---------- sparks and shards ----------
-  function spawn(p) { parts.push(p); return p; }
+  const MAX_PARTS = 700;   // thirty fireballs must not bury a phone in sparks
+  function spawn(p) { if (parts.length < MAX_PARTS) parts.push(p); return p; }
   function shards(x, y, col, n, power = 1) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, s = (2 + Math.random() * 5) * power;
@@ -309,7 +311,8 @@ export function createView() {
         case 'take': {
           const col = BONUS[e.kind].color;
           ring(e.x, PY, col, 1.8, 0.4); sparks(e.x, PY, shade(col, 0.4), 14, 1.2);
-          const busyRow = texts.filter((x) => time - x.at < 0.5).length;
+          let busyRow = 0;
+          for (const x of texts) if (time - x.at < 0.5) busyRow++;
           texts.push({ text: label(e.kind), col, x: game.paddle.x, y: PY - 0.8 - busyRow * 0.9, at: time });
           break;
         }
@@ -413,14 +416,15 @@ export function createView() {
     // balls with their trails
     const fire = game.fx.fire > 0, spr = fire ? fireSprite : ballSprite;
     for (const b of game.balls) {
+      // the trail: the last TRAIL places in a ring, oldest first
       let tr = trails.get(b);
-      if (!tr) { tr = []; trails.set(b, tr); }
-      if (game.state !== 'serve') { tr.push(b.x, b.y); if (tr.length > 16) tr.splice(0, 2); } else tr.length = 0;
-      for (let i = 0; i < tr.length; i += 2) {
-        const k = (i + 2) / (tr.length + 2);
+      if (!tr) { tr = { xy: new Float32Array(TRAIL * 2), head: 0, n: 0 }; trails.set(b, tr); }
+      if (game.state !== 'serve') { tr.xy[tr.head * 2] = b.x; tr.xy[tr.head * 2 + 1] = b.y; tr.head = (tr.head + 1) % TRAIL; tr.n = Math.min(TRAIL, tr.n + 1); } else tr.n = 0;
+      for (let j = 0; j < tr.n; j++) {
+        const at = (tr.head - tr.n + j + TRAIL) % TRAIL, k = (j + 1) / (tr.n + 1);
         ctx.globalAlpha = k * (fire ? 0.5 : 0.28);
-        ctx.fillStyle = fire ? (i % 4 ? '#ffb347' : '#ff5a1f') : '#bfe4ff';
-        ctx.beginPath(); ctx.arc(X(tr[i]), Y(tr[i + 1]), b.r * u * (0.45 + 0.55 * k), 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = fire ? (j % 2 ? '#ffb347' : '#ff5a1f') : '#bfe4ff';
+        ctx.beginPath(); ctx.arc(X(tr.xy[at * 2]), Y(tr.xy[at * 2 + 1]), b.r * u * (0.45 + 0.55 * k), 0, Math.PI * 2); ctx.fill();
       }
       ctx.globalAlpha = 1;
       ctx.drawImage(spr.cv, X(b.x) - spr.half, Y(b.y) - spr.half, spr.cv.width / dpr, spr.cv.height / dpr);

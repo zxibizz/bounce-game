@@ -120,3 +120,15 @@ test('the bot passes every level with a paddle no faster than a finger, the same
   run(a, 30, (x) => x.setPaddle(botMove(x, 18 * DT))); run(b, 30, (x) => x.setPaddle(botMove(x, 18 * DT)));
   assert.equal(a.left, b.left); assert.equal(a.balls[0]?.x, b.balls[0]?.x);
 });
+
+test('a bomb that is the last brick still goes off before the level is won', () => {
+  const g = new Game(0, 1);
+  g.bricks = parse(['*']); g.grid.fill(null);
+  for (const k of g.bricks) g.grid[k.r * W + k.c] = k;
+  g.left = 1;
+  g.damage(g.bricks[0], 1);
+  const seen = [];
+  for (let i = 0; i < 0.3 / DT && !g.over; i++) { g.step(); for (const e of g.events) seen.push(e.type); g.events.length = 0; }
+  assert.equal(g.state, 'won');
+  assert.ok(seen.indexOf('boom') >= 0 && seen.indexOf('boom') < seen.indexOf('won'), seen.join());
+});

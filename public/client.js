@@ -14,7 +14,7 @@ import { initAudio } from './kit/audio.js';
 import { load, save, loadSettings } from './kit/store.js';
 import { initUpdate, home as updateHome } from './kit/update.js';
 import { addIcons } from './kit/icons.js';
-import { $, on, sheet, langSheet, settingsSheet, anySheetOpen, versionLabel } from './kit/ui.js';
+import { $, on, sheet, langSheet, settingsSheet, anySheetOpen, closeTopSheet, versionLabel } from './kit/ui.js';
 import { perfStrip } from './kit/perf.js';
 import { Game, W, parse } from './core.js';
 import { LEVELS } from './levels.js';
@@ -50,11 +50,12 @@ let mode = 'home', game = null, demo = null, time = 0, endAt = 0, keys = 0;
 let drag = null;   // { id, x0, p0, t0, moved }
 
 // ---------- screen ----------
-let c = null;
+let c = null, fresh = true;   // fresh: a new canvas, drawn once even when nothing moves
 const view = createView(), L = view.L;
 function resize() {
   c = makeCanvas(document.body, c);
   view.layout(c, win);
+  fresh = true;
 }
 initShell({ resize });
 const perf = perfStrip();
@@ -113,9 +114,10 @@ loop((dt, now) => {
     d.advance(dt);
     events(d, false);
   }
-  if (mode === 'pause' && !view.busy(time) && !perf) return;   // nothing moves
+  if (mode === 'pause' && !view.busy(time) && !perf && !fresh) return;   // nothing moves
   const g = mode === 'home' ? demo : game;
   if (!g) return;
+  fresh = false;
   view.draw(c, g, { time, hint: mode === 'play' && game.level === 0 && totalStars() === 0, dim: mode === 'home' ? 0.42 : 0 });
   if (perf) { perf.draw(c.ctx, c.W, c.H, c.dpr, 'v' + VERSION); perf.frame(now, performance.now() - t0); }
 });
@@ -185,7 +187,9 @@ function startLevel(i) {
 function finish() {
   const i = game.level, s = game.stars;
   if (s > starsOf(i)) { while (progress.stars.length <= i) progress.stars.push(0); progress.stars[i] = s; }
-  progress.at = Math.min(LEVELS.length - 1, i + 1);
+  // the play button: the first level not passed yet (a replay of an early level does not send it back)
+  const open = LEVELS.findIndex((_, k) => starsOf(k) === 0);
+  progress.at = open < 0 ? Math.min(LEVELS.length - 1, i + 1) : open;
   saveProgress();
 }
 function showWon() {
@@ -267,7 +271,8 @@ on('btnLang', () => langs.open());
 $('btnHub').hidden = !IN_HUB;   // a button back to the hub when opened inside it
 $('btnHub').addEventListener('click', (e) => { e.preventDefault(); toHub(); });
 // the phone's "back": in a level — the pause, on the home screen — out to the hub (hubnav.js)
-initNav({ inside: () => mode !== 'home', back: () => { if (levels && anySheetOpen()) levels.close(); pause(); } });
+// (an open sheet — levels, settings, language — is closed first, on the home screen too)
+initNav({ inside: () => mode !== 'home' || anySheetOpen(), back: () => { if (!closeTopSheet()) pause(); } });
 on('btnSet', () => sets.open());
 on('btnPauseSet', () => sets.open());
 // leaving the page pauses the level
