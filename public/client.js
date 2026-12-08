@@ -87,6 +87,8 @@ function events(g, sound) {
       case 'shot': sfx.shot(); break;
       case 'zap': sfx.zap(); break;
       case 'take': sfx.take(e.kind); break;
+      case 'combo': sfx.combo(e.n); break;
+      case 'release': sfx.release(); break;
       case 'lost': sfx.lost(); break;
       case 'failed': mode = 'failed'; endAt = time; drag = null; sfx.failed(); break;
       case 'won': mode = 'won'; endAt = time; drag = null; sfx.won(); finish(); break;

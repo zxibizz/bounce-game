@@ -67,6 +67,13 @@ export const sfx = {
     note(1200, { type: 'sawtooth', vol: 0.05, dur: 0.3, to: 120, lp: 4000 });
     haptic([15, 30, 15]);
   },
+  // a run of five, ten, fifteen bricks: a short climb, higher each time
+  combo(n) {
+    const base = semi(659, Math.min(12, (n / 5 - 1) * 2));
+    for (const [i, s] of [0, 7, 12].entries()) note(semi(base, s), { type: 'triangle', vol: 0.07, dur: 0.12, delay: 0.05 + i * 0.06, lp: 3600 });
+  },
+  // a brick lets a bonus go by itself
+  release() { for (const [i, s] of [12, 19].entries()) note(semi(784, s - 12), { type: 'sine', vol: 0.06, dur: 0.18, delay: i * 0.07 }); },
   take(kind) {
     const base = kind === 'life' ? 659 : 523;
     play('take', { vol: 0.5 });

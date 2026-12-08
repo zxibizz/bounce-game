@@ -462,6 +462,13 @@ export function createView() {
           texts.push({ text: label(e.kind), col, x: game.paddle.x, y: PY - 0.8 - busyRow * 0.9, at: time });
           break;
         }
+        case 'release': ring(e.x, e.y, '#ffe27a', 1.3, 0.4); sparks(e.x, e.y, '#fff3b0', 10, 1); break;
+        case 'combo': {
+          const col = e.n >= 15 ? '#ff7ad9' : e.n >= 10 ? '#7ff0ff' : '#ffe27a';
+          texts.push({ text: `×${e.n}`, col, x: e.x, y: e.y + 0.6, at: time });
+          sparks(e.x, e.y, col, 8, 1);
+          break;
+        }
         case 'zap':
           for (const h of e.hits) bolts.push({ x: h.x, y: h.y, at: time, seed: Math.random() * 1000 });
           flashWhite = time;
@@ -499,9 +506,17 @@ export function createView() {
     ctx.drawImage(layer.cv, Math.round(box.x * c.dpr), Math.round(box.y * c.dpr));
     ctx.setTransform(c.dpr, 0, 0, c.dpr, 0, 0);
 
-    // bricks just hit flash and swell; gifts shine; bombs glow
+    // bricks just hit flash and swell; gifts shine; bombs glow; the last few bricks of a level pulse, to be found
+    const few = game.state === 'play' && game.left <= 5;
     for (const b of game.bricks) {
       if (b.hp <= 0) continue;
+      if (few && b.kind !== 'steel') {
+        const k = 0.5 + 0.5 * Math.sin(time * 7 + b.c * 0.7);
+        ctx.globalAlpha = 0.35 + 0.55 * k; ctx.strokeStyle = '#ffe27a'; ctx.lineWidth = Math.max(2, u * 0.08);
+        const grow = u * (0.06 + 0.08 * k);
+        octPath(ctx, X(b.x) + u * 0.04 - grow, Y(b.y) + u * 0.035 - grow, u * 0.92 + grow * 2, BH * u * 0.86 + grow * 2); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
       const since = game.t - b.hitAt;
       if (since < 0.16) {
         const k = 1 - since / 0.16;

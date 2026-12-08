@@ -2,7 +2,7 @@
 // passing every level.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Game, W, H, PY, DT, ROWS, BALL_R, PADDLE_W, WIDE_W, KINDS, TIMES, MAX_BALLS, START_LIVES, parse } from '../public/core.js';
+import { Game, W, H, PY, DT, ROWS, BALL_R, PADDLE_W, WIDE_W, KINDS, TIMES, MAX_BALLS, START_LIVES, MAX_LIVES, DROP_GAP, DROP_IDLE, DROP_AIR, COMBO, parse } from '../public/core.js';
 import { LEVELS } from '../public/levels.js';
 import { botMove } from '../public/bot.js';
 
@@ -131,4 +131,48 @@ test('a bomb that is the last brick still goes off before the level is won', () 
   for (let i = 0; i < 0.3 / DT && !g.over; i++) { g.step(); for (const e of g.events) seen.push(e.type); g.events.length = 0; }
   assert.equal(g.state, 'won');
   assert.ok(seen.indexOf('boom') >= 0 && seen.indexOf('boom') < seen.indexOf('won'), seen.join());
+});
+
+test('bonuses come at an even pace: none for long, never a pile, at most two in the air', () => {
+  for (const level of [0, 7, 19, 24]) {
+    const g = new Game(level, 3, { endless: true });
+    const spawned = [];
+    let seen = 0, maxAir = 0;
+    run(g, 400, (x) => {
+      x.setPaddle(botMove(x, 18 * DT));
+      maxAir = Math.max(maxAir, x.drops.length);
+      for (const d of x.drops) if (!d.seen) { d.seen = ++seen; spawned.push(x.t); }
+    });
+    assert.ok(g.over, `level ${level + 1} not finished`);
+    assert.ok(maxAir <= DROP_AIR + 1, `level ${level + 1}: ${maxAir} in the air`);   // (+1: a gift drops its own)
+    assert.ok(spawned.length >= 4, `level ${level + 1}: ${spawned.length} bonuses`);
+    const gaps = spawned.slice(1).map((t, i) => t - spawned[i]);
+    assert.ok(Math.max(...gaps) < DROP_IDLE + 6, `level ${level + 1}: a gap of ${Math.max(...gaps).toFixed(1)} s`);
+    let pile = 0;
+    for (const t of spawned) pile = Math.max(pile, spawned.filter((u) => u >= t && u < t + DROP_GAP).length);
+    assert.ok(pile <= 3, `level ${level + 1}: ${pile} within ${DROP_GAP} s`);
+  }
+});
+
+test('the next bonus is one that helps now: no more balls when there are many, no life when they are full', () => {
+  const g = new Game(0, 5);
+  g.launch();
+  while (g.balls.length < 4) g.balls.push({ ...g.balls[0] });
+  g.lives = MAX_LIVES;
+  const got = new Set();
+  for (let i = 0; i < 300; i++) got.add(g.pick());
+  assert.ok(!got.has('multi') && !got.has('life'));
+  let same = 0, last = '';
+  for (let i = 0; i < 300; i++) { const k = g.pick(); if (k === last) same++; last = k; }
+  assert.ok(same < 30, `${same} repeats`);
+});
+
+test('a run of bricks without the paddle is a combo; the paddle starts it again', () => {
+  const g = new Game(0, 1);
+  g.launch();
+  const b = g.balls[0], live = g.bricks.filter((k) => k.kind === 'plain');
+  for (let i = 0; i < COMBO; i++) g.damage(live[i], Infinity, b);
+  assert.deepEqual(g.events.filter((e) => e.type === 'combo').map((e) => e.n), [COMBO]);
+  b.x = g.paddle.x; b.y = PY - BALL_R; b.dx = 0; b.dy = 1; g.step();
+  assert.equal(g.combo, 0);
 });

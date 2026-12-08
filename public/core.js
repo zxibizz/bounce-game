@@ -18,9 +18,15 @@ export const DROP_SPEED = 3.4, DROP_W = 1.15, DROP_H = 0.52;
 export const SHIELD_Y = H - 0.55;
 export const SHOT_SPEED = 24, SHOT_EVERY = 0.32;
 export const LIGHTNING = 7;      // bricks one lightning breaks
-export const DROP_SHARE = 0.1;   // of the plain bricks carry a bonus, besides the gift bricks
+// Bonuses come at an even pace, not hidden in bricks (the owner, 2026-12-08: "either dull, or suddenly a pile of
+// bonuses that ends fast"). A charge fills with every broken brick and with play time; full, and DROP_GAP after the
+// last one, the next broken brick drops a bonus. After DROP_IDLE without one, a brick at the bottom of the picture lets
+// one go by itself. Never more than DROP_AIR in the air; gift bricks always drop theirs. Near the end of a level
+// (the last tenth of the bricks) it all goes twice as fast and favours the bonuses that finish a level.
+export const DROP_NEED = 6, DROP_PER_SEC = 0.3, DROP_GAP = 3.5, DROP_IDLE = 11, DROP_AIR = 2;
+export const COMBO = 5;          // every fifth brick without the paddle in between: a "×5" and a push to the charge
 // how long a bonus lasts, s
-export const TIMES = { wide: 16, fire: 9, laser: 10, slow: 11, shield: 16 };
+export const TIMES = { wide: 16, fire: 12, laser: 12, slow: 12, shield: 16 };
 export const KINDS = ['multi', 'wide', 'fire', 'laser', 'slow', 'shield', 'zap', 'life'];
 const WEIGHTS = { multi: 20, wide: 18, fire: 10, laser: 12, slow: 9, shield: 12, zap: 11, life: 4 };
 
@@ -52,7 +58,7 @@ export function parse(rows) {
     for (let c = 0; c < line.length; c++) {
       const ch = line[c];
       if (ch === '.') continue;
-      const b = { c, r: r + top, x: c, y: TOPY + (r + top) * BH, hp: 1, max: 1, kind: 'plain', color: '', drop: null, hitAt: -9 };
+      const b = { c, r: r + top, x: c, y: TOPY + (r + top) * BH, hp: 1, max: 1, kind: 'plain', color: '', hitAt: -9 };
       if (ch === '#') { b.kind = 'steel'; b.hp = b.max = Infinity; b.color = '#9aa3b8'; }
       else if (ch === '*') { b.kind = 'bomb'; b.color = '#e2433f'; }
       else if (ch === '+') { b.kind = 'gift'; b.color = '#ffc93c'; }
@@ -79,28 +85,54 @@ export class Game {
     for (const b of this.bricks) this.grid[b.r * W + b.c] = b;
     this.left = this.bricks.filter((b) => b.kind !== 'steel').length;
     this.total = this.left;
-    // the bonuses hidden in bricks: every gift, and a share of the plain ones, spread over the picture
-    const plain = this.bricks.filter((b) => b.kind === 'plain' || b.kind === 'tough');
-    for (let i = plain.length - 1; i > 0; i--) { const j = Math.floor(this.rand() * (i + 1)); [plain[i], plain[j]] = [plain[j], plain[i]]; }
-    const n = Math.round(plain.length * DROP_SHARE);
-    for (let i = 0; i < n; i++) plain[i].drop = this.pick();
-    for (const b of this.bricks) if (b.kind === 'gift') b.drop = this.pick();
     this.balls = []; this.drops = []; this.shots = []; this.booms = [];
     this.paddle = { x: W / 2, w: PADDLE_W };
     this.fx = { wide: 0, fire: 0, laser: 0, slow: 0, shield: 0 };
     this.lives = lives; this.lost = 0;
     this.state = 'serve';   // serve (the ball on the paddle), play, won, failed
     this.t = 0; this.serveT = 0; this.ramp = 0; this.shotT = 0; this.acc = 0; this.quiet = 0;
+    this.charge = DROP_NEED / 2; this.dropT = 0; this.lastKind = ''; this.combo = 0;
     this.events = [];
     this.serve();
   }
 
+  // the next bonus: what helps now, and not the same one twice
   pick() {
+    const w = { ...WEIGHTS }, end = this.ending;
+    if (this.balls.length >= 4) w.multi = 0;
+    if (this.lives >= MAX_LIVES) w.life = 0; else if (this.lives === 1 && !this.endless) w.life *= 4;
+    for (const k in this.fx) if (this.fx[k] > 4) w[k] *= 0.3;
+    if (end) { w.zap *= 3; w.laser *= 2; w.fire *= 1.5; w.multi *= 1.5; w.slow = 0; w.wide *= 0.5; w.shield *= 0.5; }
+    if (this.lastKind) w[this.lastKind] *= 0.15;
     let sum = 0;
-    for (const k of KINDS) sum += WEIGHTS[k];
-    let x = this.rand() * sum;
-    for (const k of KINDS) { x -= WEIGHTS[k]; if (x < 0) return k; }
-    return 'multi';
+    for (const k of KINDS) sum += w[k];
+    let x = this.rand() * sum, kind = 'wide';
+    for (const k of KINDS) { x -= w[k]; if (x < 0) { kind = k; break; } }
+    this.lastKind = kind;
+    return kind;
+  }
+  // the last tenth of a level (at least 4 bricks)
+  get ending() { return this.left <= Math.max(4, Math.ceil(this.total * 0.1)); }
+  // a bonus falls from a brick
+  release(k, kind = this.pick()) {
+    this.drops.push({ x: k.x + 0.5, y: k.y + BH / 2, kind, t: 0 });
+    this.dropT = 0;
+  }
+  // the even pace of bonuses: k — a brick just broken, or none (time only)
+  pace(k) {
+    if (this.drops.length >= DROP_AIR) return;
+    if (k && this.charge >= DROP_NEED && this.dropT >= DROP_GAP) { this.charge -= DROP_NEED; this.release(k); return; }
+    if (!k && this.dropT >= DROP_IDLE * (this.ending ? 0.6 : 1)) {
+      // the lowest brick of a random column still standing: it shines and lets a bonus go
+      const live = this.bricks.filter((b) => b.hp > 0 && b.kind !== 'steel');
+      if (!live.length) return;
+      const pick = live[Math.floor(this.rand() * live.length)];
+      let low = pick;
+      for (const b of live) if (b.c === pick.c && b.r > low.r) low = b;
+      this.charge = Math.max(0, this.charge - DROP_NEED / 2);
+      this.release(low);
+      this.events.push({ type: 'release', x: low.x + 0.5, y: low.y + BH / 2 });
+    }
   }
 
   get speed() { return (speedOf(this.level) + this.ramp) * (this.fx.slow > 0 ? 0.68 : 1); }
@@ -109,7 +141,7 @@ export class Game {
   get stars() { return this.lost === 0 ? 3 : this.lost === 1 ? 2 : 1; }
 
   serve() {
-    this.state = 'serve'; this.serveT = 0; this.ramp = 0;
+    this.state = 'serve'; this.serveT = 0; this.ramp = 0; this.combo = 0;
     this.balls = [{ x: this.paddle.x, y: PY - BALL_R, dx: 0, dy: -1, r: BALL_R, off: 0.35 }];
   }
   launch() {
@@ -145,6 +177,8 @@ export class Game {
     } else {
       this.ramp = Math.min(this.ramp + DT * 0.05, speedOf(this.level) * 0.3);
       this.quiet += DT;
+      this.dropT += DT; this.charge += DROP_PER_SEC * DT * (this.ending ? 2 : 1);
+      this.pace(null);
       const s = this.speed * DT;
       for (let i = this.balls.length - 1; i >= 0; i--) {
         const b = this.balls[i];
@@ -192,6 +226,7 @@ export class Game {
       const k = clamp((b.x - p.x) / (p.w / 2 + b.r * 0.5), -1, 1);
       const a = k * MAX_ANGLE;
       b.dx = Math.sin(a); b.dy = -Math.cos(a); b.y = PY - b.r;
+      this.combo = 0;
       if (this.quiet > 10) { this.turn(b, (this.rand() - 0.5) * 0.35); this.quiet = 6; }   // a paddle-and-steel loop
       this.events.push({ type: 'paddle', x: b.x, k });
     }
@@ -254,7 +289,14 @@ export class Game {
     this.grid[k.r * W + k.c] = null;
     this.left--;
     this.events.push({ type: 'break', x: k.x + 0.5, y: k.y + BH / 2, color: k.color, kind: k.kind, fire: !!(by && this.fx.fire > 0) });
-    if (k.drop) this.drops.push({ x: k.x + 0.5, y: k.y + BH / 2, kind: k.drop, t: 0 });
+    this.charge += this.ending ? 2 : 1;
+    if (by) {   // a run of bricks by the balls, not lasers or bombs
+      this.combo++;
+      if (this.combo % COMBO === 0) { this.charge += 2; this.events.push({ type: 'combo', n: this.combo, x: k.x + 0.5, y: k.y + BH / 2 }); }
+    }
+    if (this.left > 0) {   // (the last brick drops nothing: the level is won)
+      if (k.kind === 'gift') { this.charge = Math.max(0, this.charge - DROP_NEED / 2); this.release(k); } else this.pace(k);
+    }
     if (k.kind === 'bomb') this.booms.push({ c: k.c, r: k.r, at: this.t + 0.12 });
   }
 
