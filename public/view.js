@@ -173,6 +173,7 @@ export function createView() {
   const parts = [], trails = new WeakMap(), texts = [], bolts = [];
   let flashRed = -9, flashWhite = -9, wonAt = -9, lastGame = null;
 
+  const snap = (v) => Math.round(v * dpr) / dpr;
   const off = (w, h) => { const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.ceil(w * dpr)); cv.height = Math.max(1, Math.ceil(h * dpr)); const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr); return { cv, ctx }; };
 
   function layout(c, win) {
@@ -259,9 +260,12 @@ export function createView() {
     // shadows first, all at once
     g.fillStyle = 'rgba(0,0,8,.35)';
     for (const b of game.bricks) if (b.hp > 0) { rr(g, L.fx + b.x * u + u * 0.1, L.fy + b.y * u + u * 0.12, u * 0.92, BH * u * 0.86, u * 0.1); g.fill(); }
+    // each brick on whole device pixels: an edge between two pixels is a soft line
     for (const b of game.bricks) if (b.hp > 0) {
-      g.save(); g.translate(L.fx + b.x * u + u * 0.04, L.fy + b.y * u + u * 0.035);
-      paintBrick(g, u * 0.92, BH * u * 0.86, b);
+      const x0 = snap(L.fx + b.x * u + u * 0.04), y0 = snap(L.fy + b.y * u + u * 0.035);
+      const x1 = snap(L.fx + b.x * u + u * 0.96), y1 = snap(L.fy + b.y * u + u * 0.035 + BH * u * 0.86);
+      g.save(); g.translate(x0, y0);
+      paintBrick(g, x1 - x0, y1 - y0, b);
       g.restore();
     }
     layerDirty = false;

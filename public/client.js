@@ -9,7 +9,7 @@ import { IN_HUB } from './lang.js';   // first: it puts the words into the page
 import { initNav, toHub } from './hubnav.js';
 import { VERSION } from './version.js';
 import { t } from './kit/i18n.js';
-import { initShell, makeCanvas, loop, view as win } from './kit/shell.js';
+import { initShell, makeCanvas, loop, Quality, view as win } from './kit/shell.js';
 import { initAudio } from './kit/audio.js';
 import { load, save, loadSettings } from './kit/store.js';
 import { initUpdate, home as updateHome } from './kit/update.js';
@@ -52,8 +52,13 @@ let drag = null;   // { id, x0, p0, t0, moved }
 // ---------- screen ----------
 let c = null, fresh = true;   // fresh: a new canvas, drawn once even when nothing moves
 const view = createView(), L = view.L;
+// Full density on phones (an iPhone is 3×): at the kit's default of 2× the bricks' edges came out soft next to the
+// page's own text (the owner, 2026-12-08: "the picture is blurry"; Fruit had the same at 2.5×). Up to 4 Mpx — an
+// iPhone Pro Max upright at 3× is 3.6; the frame is two copies of cached layers plus small sprites. A phone too slow
+// for that steps the resolution down for the rest of the visit (Quality, kit/shell.js).
+const quality = new Quality();
 function resize() {
-  c = makeCanvas(document.body, c);
+  c = makeCanvas(document.body, c, { maxDpr: 3, maxPx: 4e6, quality: quality.value });
   view.layout(c, win);
   fresh = true;
 }
@@ -119,7 +124,11 @@ loop((dt, now) => {
   if (!g) return;
   fresh = false;
   view.draw(c, g, { time, hint: mode === 'play' && game.level === 0 && totalStars() === 0, dim: mode === 'home' ? 0.42 : 0 });
-  if (perf) { perf.draw(c.ctx, c.W, c.H, c.dpr, 'v' + VERSION); perf.frame(now, performance.now() - t0); }
+  if (perf) perf.draw(c.ctx, c.W, c.H, c.dpr, 'v' + VERSION);
+  const work = performance.now() - t0;
+  if (perf) perf.frame(now, work);
+  if (mode === 'play' && quality.watch(now - (loop.prev ?? now), work)) resize();
+  loop.prev = now;
 });
 
 // ---------- input ----------
