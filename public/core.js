@@ -25,6 +25,11 @@ export const LIGHTNING = 7;      // bricks one lightning breaks
 // (the last tenth of the bricks) it all goes twice as fast and favours the bonuses that finish a level.
 export const DROP_NEED = 6, DROP_PER_SEC = 0.3, DROP_GAP = 3.5, DROP_IDLE = 11, DROP_AIR = 2;
 export const COMBO = 5;          // every fifth brick without the paddle in between: a "×5" and a push to the charge
+// A piece cut off its picture falls and shatters at the bottom (cut the duck's neck — its head falls): every part of a
+// picture's island but the biggest. Falling pieces pass through balls and the paddle; they count as broken.
+export const GRAVITY = 26;
+// A guest — a little bird — flies across under the picture now and then; a ball or a laser that hits it gets two bonuses.
+export const GUEST_R = 0.45, GUEST_FIRST = 12, GUEST_EVERY = 22;
 // how long a bonus lasts, s
 export const TIMES = { wide: 16, fire: 12, laser: 12, slow: 12, shield: 16 };
 export const KINDS = ['multi', 'wide', 'fire', 'laser', 'slow', 'shield', 'zap', 'life'];
@@ -83,9 +88,13 @@ export class Game {
     this.bricks = parse(LEVELS[level % LEVELS.length].rows);
     this.grid = new Array(W * (ROWS + 2)).fill(null);
     for (const b of this.bricks) this.grid[b.r * W + b.c] = b;
+    // the islands of the picture as it starts (a part never falls off a picture it was never joined to)
+    let isle = 0;
+    for (const b of this.bricks) if (b.isle === undefined) { isle++; for (const k of this.part(b, () => true)) k.isle = isle; }
     this.left = this.bricks.filter((b) => b.kind !== 'steel').length;
     this.total = this.left;
-    this.balls = []; this.drops = []; this.shots = []; this.booms = [];
+    this.balls = []; this.drops = []; this.shots = []; this.booms = []; this.falls = []; this.cut = false; this.fallId = 0;
+    this.guest = null; this.guestT = GUEST_FIRST + this.rand() * 6;
     this.paddle = { x: W / 2, w: PADDLE_W };
     this.fx = { wide: 0, fire: 0, laser: 0, slow: 0, shield: 0 };
     this.lives = lives; this.lost = 0;
@@ -162,7 +171,7 @@ export class Game {
   }
 
   step() {
-    if (this.over) return;
+    if (this.over) { this.guest = null; if (this.falls.length) this.stepFalls(); return; }   // (pieces in the air still land)
     this.t += DT;
     const p = this.paddle;
     // the paddle grows and shrinks over a fifth of a second
@@ -193,6 +202,9 @@ export class Game {
     this.stepShots();
     this.stepDrops();
     this.stepBooms();
+    if (this.cut) this.checkCut();
+    this.stepFalls();
+    this.stepGuest();
     if (this.left === 0 && !this.booms.length && !this.over) {   // (a last bomb still goes off)
       this.state = 'won';
       this.events.push({ type: 'won', stars: this.stars });
@@ -288,6 +300,7 @@ export class Game {
     if (k.hp > 0) { this.events.push({ type: 'crack', x: k.x + 0.5, y: k.y + BH / 2, color: k.color }); return; }
     this.grid[k.r * W + k.c] = null;
     this.left--;
+    this.cut = true;
     this.events.push({ type: 'break', x: k.x + 0.5, y: k.y + BH / 2, color: k.color, kind: k.kind, fire: !!(by && this.fx.fire > 0) });
     this.charge += this.ending ? 2 : 1;
     if (by) {   // a run of bricks by the balls, not lasers or bombs
@@ -298,6 +311,103 @@ export class Game {
       if (k.kind === 'gift') { this.charge = Math.max(0, this.charge - DROP_NEED / 2); this.release(k); } else this.pace(k);
     }
     if (k.kind === 'bomb') this.booms.push({ c: k.c, r: k.r, at: this.t + 0.12 });
+  }
+
+  // the bricks still standing joined to b (side by side or one above the other) that pass ok
+  part(b, ok) {
+    const seen = new Set([b]), list = [b];
+    for (let i = 0; i < list.length; i++) {
+      const k = list[i];
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const c = k.c + dc, r = k.r + dr;
+        if (c < 0 || c >= W || r < 0 || r > ROWS + 1) continue;
+        const n = this.grid[r * W + c];
+        if (n && n.hp > 0 && !seen.has(n) && ok(n)) { seen.add(n); list.push(n); }
+      }
+    }
+    return list;
+  }
+  // after a break: of each island, all the parts but the biggest fall
+  checkCut() {
+    this.cut = false;
+    const done = new Set(), parts = new Map();
+    for (const b of this.bricks) {
+      if (b.hp <= 0 || done.has(b)) continue;
+      const p = this.part(b, (n) => n.isle === b.isle);
+      for (const k of p) done.add(k);
+      if (!parts.has(b.isle)) parts.set(b.isle, []);
+      parts.get(b.isle).push(p);
+    }
+    for (const list of parts.values()) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => b.length - a.length);
+      for (const p of list.slice(1)) this.fall(p);
+    }
+  }
+  fall(p) {
+    let cx = 0, cy = 0, bottom = 0;
+    for (const b of p) {
+      this.grid[b.r * W + b.c] = null; b.fellHp = b.hp; b.hp = 0;
+      if (b.kind !== 'steel') this.left--;
+      cx += b.x + 0.5; cy += b.y + BH / 2; bottom = Math.max(bottom, b.y + BH);
+    }
+    const f = { id: ++this.fallId, bricks: p, cx: cx / p.length, cy: cy / p.length, bottom, y: 0, vy: -2, rot: 0, vr: (this.rand() - 0.5) * 1.6 };
+    this.falls.push(f);
+    this.events.push({ type: 'cut', id: f.id, n: p.length, x: f.cx, y: f.cy });
+  }
+  stepFalls() {
+    for (let i = this.falls.length - 1; i >= 0; i--) {
+      const f = this.falls[i];
+      f.vy += GRAVITY * DT; f.y += f.vy * DT; f.rot += f.vr * DT;
+      if (f.bottom + f.y < PY + 0.4) continue;
+      this.falls.splice(i, 1);
+      const x = f.cx, y = PY;
+      const real = f.bricks.filter((b) => b.kind !== 'steel');
+      this.charge += real.length;
+      this.events.push({ type: 'crash', id: f.id, x, y, n: f.bricks.length, dy: f.y, bricks: f.bricks });
+      if (this.left === 0 || this.over) continue;
+      const gifts = real.filter((b) => b.kind === 'gift');
+      gifts.forEach((g, j) => this.release({ x: x - 0.5 + (j - (gifts.length - 1) / 2) * 1.2, y: y - 1.5 }));
+      if (!gifts.length) this.pace({ x: x - 0.5, y: y - 1.5 });
+    }
+  }
+
+  // the guest: comes after a while, flies across on a wave, leaves at the other side
+  stepGuest() {
+    if (this.state !== 'play') return;
+    const g = this.guest;
+    if (!g) {
+      this.guestT -= DT;
+      if (this.guestT <= 0 && this.left > 3) {
+        let low = TOPY;
+        for (const b of this.bricks) if (b.hp > 0) low = Math.max(low, b.y + BH);
+        const y0 = clamp(low + 1.6 + this.rand() * Math.max(0, PY - 4 - low - 1.6), low + 1, PY - 2.5);
+        const dir = this.rand() < 0.5 ? 1 : -1;
+        this.guest = { x: dir > 0 ? -0.8 : W + 0.8, y: y0, y0, vx: dir * (1.7 + this.rand() * 0.6), t: 0 };
+        this.events.push({ type: 'guest', x: this.guest.x, y: y0 });
+      }
+      return;
+    }
+    g.t += DT; g.x += g.vx * DT; g.y = g.y0 + Math.sin(g.t * 2.4) * 0.6;
+    if (g.x < -1 || g.x > W + 1) { this.guest = null; this.guestT = GUEST_EVERY + this.rand() * 10; return; }
+    for (const b of this.balls) {
+      const dx = b.x - g.x, dy = b.y - g.y, d = Math.hypot(dx, dy);
+      if (d >= b.r + GUEST_R) continue;
+      const nx = d > 1e-6 ? dx / d : 0, ny = d > 1e-6 ? dy / d : -1, dot = b.dx * nx + b.dy * ny;
+      if (dot < 0) { b.dx -= 2 * dot * nx; b.dy -= 2 * dot * ny; this.turn(b, 0); }
+      return this.guestHit();
+    }
+    for (let i = 0; i < this.shots.length; i++) {
+      const s = this.shots[i];
+      if (Math.abs(s.x - g.x) < GUEST_R && s.y > g.y - GUEST_R && s.y < g.y + GUEST_R + 0.5) { this.shots.splice(i, 1); return this.guestHit(); }
+    }
+  }
+  guestHit() {
+    const g = this.guest;
+    this.guest = null; this.guestT = GUEST_EVERY + this.rand() * 10;
+    this.events.push({ type: 'guestHit', x: g.x, y: g.y });
+    const x = clamp(g.x, 1.3, W - 1.3);   // (both inside the walls)
+    for (const dx of [-0.7, 0.7]) this.release({ x: x - 0.5 + dx, y: g.y - BH / 2 });
   }
 
   stepBooms() {

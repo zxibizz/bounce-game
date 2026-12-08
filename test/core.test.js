@@ -2,7 +2,7 @@
 // passing every level.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Game, W, H, PY, DT, ROWS, BALL_R, PADDLE_W, WIDE_W, KINDS, TIMES, MAX_BALLS, START_LIVES, MAX_LIVES, DROP_GAP, DROP_IDLE, DROP_AIR, COMBO, parse } from '../public/core.js';
+import { Game, W, H, PY, DT, ROWS, BALL_R, PADDLE_W, WIDE_W, KINDS, TIMES, MAX_BALLS, START_LIVES, MAX_LIVES, DROP_GAP, DROP_IDLE, DROP_AIR, COMBO, GUEST_R, parse } from '../public/core.js';
 import { LEVELS } from '../public/levels.js';
 import { botMove } from '../public/bot.js';
 
@@ -47,6 +47,7 @@ test('bricks: a plain one breaks at once, a two-hit one cracks first, steel neve
   const h = new Game(0, 1);
   h.bricks = parse(['ro*cg', '.e#y.']); h.grid.fill(null);
   for (const k of h.bricks) h.grid[k.r * W + k.c] = k;
+  h.bricks.forEach((k, i) => { k.isle = i; });   // (each its own island: nothing falls here)
   h.left = 6;
   h.damage(h.bricks[2], 1);
   run(h, 0.3);
@@ -175,4 +176,39 @@ test('a run of bricks without the paddle is a combo; the paddle starts it again'
   assert.deepEqual(g.events.filter((e) => e.type === 'combo').map((e) => e.n), [COMBO]);
   b.x = g.paddle.x; b.y = PY - BALL_R; b.dx = 0; b.dy = 1; g.step();
   assert.equal(g.combo, 0);
+});
+
+test('a piece cut off its picture falls, shatters at the bottom and counts as broken; separate islands stay', () => {
+  const g = new Game(0, 1);
+  // a bar of five with a brick on top of its end: break the joint, and the short end falls
+  g.bricks = parse(['ooooo', '....o', '....o', '.....', 'yy...']); g.grid.fill(null);
+  for (const k of g.bricks) g.grid[k.r * W + k.c] = k;
+  let isle = 0;
+  for (const b of g.bricks) if (b.isle === undefined) { isle++; for (const k of g.part(b, () => true)) k.isle = isle; }
+  g.left = g.total = g.bricks.length; g.launch();
+  const joint = g.bricks.find((k) => k.c === 4 && k.r === g.bricks[0].r);
+  g.damage(joint, Infinity);
+  g.step();
+  const ev = [];
+  assert.equal(g.falls.length, 1); assert.equal(g.falls[0].bricks.length, 2);
+  assert.equal(g.left, 6);   // 9 - the joint - the two that fall; the yy island stays
+  for (let i = 0; i < 2 / DT && g.falls.length; i++) { g.step(); ev.push(...g.events); g.events.length = 0; }
+  assert.equal(g.falls.length, 0);
+  assert.ok(ev.some((e) => e.type === 'crash' && e.n === 2));
+  assert.equal(g.bricks.filter((k) => k.hp > 0).length, 6);
+});
+
+test('the guest comes, flies across, and a ball that hits it gets two bonuses', () => {
+  const g = new Game(0, 2);
+  g.launch();
+  g.guestT = 0; g.step();
+  assert.ok(g.guest);
+  g.guest.x = W / 2;
+  const b = g.balls[0];
+  b.x = g.guest.x + g.guest.vx * DT; b.y = g.guest.y + GUEST_R; b.dx = 0; b.dy = -1;
+  const before = g.drops.length;
+  g.step();
+  assert.equal(g.guest, null);
+  assert.equal(g.drops.length, before + 2);
+  assert.ok(g.events.some((e) => e.type === 'guestHit'));
 });

@@ -278,7 +278,8 @@ export function createView() {
   let layer = null, layerDirty = true, key = '', dpr = 1, builtOn = null;
   let ballSprite = null, fireSprite = null, tailSprite = null, dropSprites = {}, glowSprite = null;
   const parts = [], trails = new WeakMap(), texts = [], bolts = [];
-  let flashRed = -9, flashWhite = -9, wonAt = -9, lastGame = null;
+  let flashRed = -9, flashWhite = -9, wonAt = -9, lastGame = null, shakeAt = -9, shakeK = 0;
+  const fallSprites = new Map();   // a falling piece of the picture, painted once
 
   const snap = (v) => Math.round(v * dpr) / dpr;
   const octPath = (g, x, y, w, h) => oct(g, x, y, x + w, y + h, h * 0.16);
@@ -295,7 +296,7 @@ export function createView() {
     // a tall screen: the spare room goes a little above the field, the rest stays under the paddle for the finger
     L.fy = Math.round(top + Math.max(0, (availH - H * L.u) * 0.3));
     const k = [L.u.toFixed(3), c.dpr, c.W, c.H, L.fx, L.fy].join();
-    if (k !== key || back.cv !== builtOn) { key = k; builtOn = back.cv; build(); }
+    if (k !== key || back.cv !== builtOn) { key = k; builtOn = back.cv; fallSprites.clear(); build(); }
   }
 
   function build() {
@@ -435,6 +436,23 @@ export function createView() {
     for (let i = 0; i < 90; i++) spawn({ k: 'shard', x: Math.random() * W, y: -0.5 - Math.random() * 3, vx: (Math.random() - 0.5) * 3, vy: 2 + Math.random() * 4, life: 0, max: 2.2 + Math.random(), size: 0.14 + Math.random() * 0.14, col: cols[i % cols.length], rot: Math.random() * 6, vr: (Math.random() - 0.5) * 12, g: 3 });
   }
 
+  // a piece cut off the picture, as one picture, its middle at (f.cx, f.cy)
+  function fallSprite(f) {
+    const u = L.u;
+    let c0 = W, c1 = 0, y0 = 1e9, y1 = -1e9;
+    for (const b of f.bricks) { c0 = Math.min(c0, b.x); c1 = Math.max(c1, b.x + 1); y0 = Math.min(y0, b.y); y1 = Math.max(y1, b.y + BH); }
+    const pad = u * 0.2, w = (c1 - c0) * u + pad * 2, h = (y1 - y0) * u + pad * 2, sp = off(w, h), g = sp.ctx;
+    g.fillStyle = 'rgba(5,7,20,.62)';
+    for (const b of f.bricks) { const bh = BH * u * 0.86; octPath(g, pad + (b.x - c0) * u + u * 0.04, pad + (b.y - y0) * u + u * 0.035 + bh * 0.1, u * 0.92, bh); g.fill(); }
+    for (const b of f.bricks) {
+      g.save(); g.translate(pad + (b.x - c0) * u + u * 0.04, pad + (b.y - y0) * u + u * 0.035);
+      paintBrick(g, u * 0.92, BH * u * 0.86, b, b.fellHp ?? b.max);
+      g.restore();
+    }
+    return { ...sp, w, h, ox: (f.cx - c0) * u + pad, oy: (f.cy - y0) * u + pad };
+  }
+  const shake = (time, k) => { if (time - shakeAt > 0.1 || k > shakeK) { shakeAt = time; shakeK = k; } };
+
   // the game's events (the page passes them before clearing)
   function onEvents(game, events, time, label = () => '') {
     for (const e of events) {
@@ -450,7 +468,7 @@ export function createView() {
         case 'steel': sparks(e.x, e.y, '#dfe7ff', 4, 0.8); break;
         case 'boom':
           ring(e.x, e.y, '#ffcf5a', 2.4, 0.45); ring(e.x, e.y, '#ff5a3c', 1.7, 0.35);
-          sparks(e.x, e.y, '#ffb347', 22, 1.8); flashWhite = time;
+          sparks(e.x, e.y, '#ffb347', 22, 1.8); flashWhite = time; shake(time, 0.6);
           break;
         case 'paddle': sparks(e.x, PY, '#bfe8ff', 4, 0.7); break;
         case 'shield': ring(e.x, SHIELD_Y, '#7fe0ff', 0.8, 0.3); break;
@@ -460,6 +478,31 @@ export function createView() {
           let busyRow = 0;
           for (const x of texts) if (time - x.at < 0.5) busyRow++;
           texts.push({ text: label(e.kind), col, x: game.paddle.x, y: PY - 0.8 - busyRow * 0.9, at: time });
+          break;
+        }
+        case 'cut': {
+          layerDirty = true;
+          const f = game.falls.find((x) => x.id === e.id);
+          if (f) fallSprites.set(e.id, fallSprite(f));
+          ring(e.x, e.y, '#ffffff', 0.8 + Math.min(1.5, e.n * 0.1), 0.3);
+          break;
+        }
+        case 'crash': {
+          fallSprites.delete(e.id);
+          const many = e.bricks.length > 12;
+          for (const b of e.bricks) {
+            const x = b.x + 0.5, y = Math.min(PY + 0.3, b.y + BH / 2 + e.dy);
+            shards(x, y, b.kind === 'steel' ? '#c9d6e2' : b.kind === 'gift' ? '#ffc93c' : b.kind === 'bomb' ? '#ef483a' : b.color, many ? 3 : 6, 1.2);
+          }
+          ring(e.x, PY, '#ffe8c0', 1.4 + Math.min(2.5, e.n * 0.12), 0.4);
+          shake(time, Math.min(1, 0.25 + e.n * 0.05));
+          break;
+        }
+        case 'guest': break;
+        case 'guestHit': {
+          ring(e.x, e.y, '#ffe27a', 2, 0.45); sparks(e.x, e.y, '#ffe27a', 18, 1.4); sparks(e.x, e.y, '#ffffff', 10, 1);
+          for (let i = 0; i < 6; i++) spawn({ k: 'shard', x: e.x, y: e.y, vx: (Math.random() - 0.5) * 4, vy: -2 - Math.random() * 3, life: 0, max: 1.2, size: 0.16, col: '#fff3c4', rot: Math.random() * 6, vr: (Math.random() - 0.5) * 8 });
+          texts.push({ text: '♥', col: '#ff6f9c', x: e.x, y: e.y - 0.4, at: time });
           break;
         }
         case 'release': ring(e.x, e.y, '#ffe27a', 1.3, 0.4); sparks(e.x, e.y, '#fff3b0', 10, 1); break;
@@ -490,8 +533,31 @@ export function createView() {
     }
   }
 
-  function clear() { parts.length = 0; texts.length = 0; bolts.length = 0; flashRed = flashWhite = wonAt = -9; layerDirty = true; }
-  const busy = (time) => parts.length > 0 || texts.length > 0 || bolts.length > 0 || time - flashRed < 0.6 || time - flashWhite < 0.3;
+  function drawGuest(ctx, g, x, y, u, time) {
+    const r = u * 0.45, dir = g.vx > 0 ? 1 : -1, flap = Math.sin(time * 18);
+    ctx.save(); ctx.translate(x, y); ctx.scale(dir, 1);
+    ctx.fillStyle = 'rgba(5,7,20,.35)'; ctx.beginPath(); ctx.ellipse(0, r * 1.25, r * 0.8, r * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+    // the far wing, the body, the near wing
+    const wing = (side, a) => {
+      ctx.save(); ctx.translate(-r * 0.15, -r * 0.1); ctx.rotate(a);
+      ctx.fillStyle = side ? '#ffb31f' : '#e8930f'; ctx.strokeStyle = '#7a4206'; ctx.lineWidth = Math.max(1, r * 0.09);
+      ctx.beginPath(); ctx.ellipse(-r * 0.45, 0, r * 0.55, r * 0.26, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore();
+    };
+    wing(false, -0.5 - flap * 0.6);
+    const bg = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r);
+    bg.addColorStop(0, '#fff6b0'); bg.addColorStop(0.55, '#ffd23f'); bg.addColorStop(1, '#f0a20f');
+    ctx.fillStyle = bg; ctx.strokeStyle = '#7a4206'; ctx.lineWidth = Math.max(1.2, r * 0.1);
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ff9a3c'; ctx.beginPath(); ctx.moveTo(r * 0.85, -r * 0.1); ctx.lineTo(r * 1.3, r * 0.05); ctx.lineTo(r * 0.85, r * 0.22); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#2a1a10'; ctx.beginPath(); ctx.arc(r * 0.42, -r * 0.25, r * 0.13, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(r * 0.46, -r * 0.3, r * 0.05, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,120,140,.55)'; ctx.beginPath(); ctx.ellipse(r * 0.3, r * 0.15, r * 0.14, r * 0.09, 0, 0, Math.PI * 2); ctx.fill();
+    wing(true, 0.3 + flap * 0.7);
+    ctx.restore();
+  }
+
+  function clear() { parts.length = 0; texts.length = 0; bolts.length = 0; fallSprites.clear(); flashRed = flashWhite = wonAt = shakeAt = -9; layerDirty = true; }
+  const busy = (time) => parts.length > 0 || texts.length > 0 || bolts.length > 0 || time - flashRed < 0.6 || time - flashWhite < 0.3 || time - shakeAt < 0.3;
 
   // ---------- a frame ----------
   let lastT = 0;
@@ -503,8 +569,20 @@ export function createView() {
     ctx.clearRect(0, 0, c.W, c.H);   // the background is the canvas under this one
     if (layerDirty) paintLayer(game);
     const box = layerBox();
-    ctx.drawImage(layer.cv, Math.round(box.x * c.dpr), Math.round(box.y * c.dpr));
-    ctx.setTransform(c.dpr, 0, 0, c.dpr, 0, 0);
+    // a shake for a blast or a piece that lands: the whole game layer, a few pixels, for a quarter of a second
+    const sk = Math.max(0, 1 - (time - shakeAt) / 0.28) * shakeK * u * 0.12;
+    const sx = sk ? Math.round((Math.random() - 0.5) * 2 * sk * c.dpr) / c.dpr : 0, sy = sk ? Math.round((Math.random() - 0.5) * 2 * sk * c.dpr) / c.dpr : 0;
+    ctx.drawImage(layer.cv, Math.round((box.x + sx) * c.dpr), Math.round((box.y + sy) * c.dpr));
+    ctx.setTransform(c.dpr, 0, 0, c.dpr, sx * c.dpr, sy * c.dpr);
+
+    // pieces of the picture falling
+    for (const f of game.falls) {
+      let sp = fallSprites.get(f.id);
+      if (!sp) { sp = fallSprite(f); fallSprites.set(f.id, sp); }
+      ctx.save(); ctx.translate(X(f.cx), Y(f.cy + f.y)); ctx.rotate(f.rot);
+      ctx.drawImage(sp.cv, -sp.ox, -sp.oy, sp.w, sp.h);
+      ctx.restore();
+    }
 
     // bricks just hit flash and swell; gifts shine; bombs glow; the last few bricks of a level pulse, to be found
     const few = game.state === 'play' && game.left <= 5;
@@ -558,6 +636,9 @@ export function createView() {
       ctx.drawImage(sp.cv, -sp.w / 2 - sp.ox, -sp.h / 2 - sp.oy, sp.cv.width / dpr, sp.cv.height / dpr);
       ctx.restore();
     }
+
+    // the guest: a round chick that flaps
+    if (game.guest) drawGuest(ctx, game.guest, X(game.guest.x), Y(game.guest.y), u, time);
 
     // the shield
     if (game.fx.shield > 0) {
@@ -655,6 +736,7 @@ export function createView() {
       ctx.globalAlpha = 1;
     }
 
+    ctx.setTransform(c.dpr, 0, 0, c.dpr, 0, 0);   // (the shake is for the field only)
     drawEffects(ctx, game, time, X, Y);
 
     // flashes: white for a blast, red for a lost ball

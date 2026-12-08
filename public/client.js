@@ -89,6 +89,10 @@ function events(g, sound) {
       case 'take': sfx.take(e.kind); break;
       case 'combo': sfx.combo(e.n); break;
       case 'release': sfx.release(); break;
+      case 'cut': sfx.cut(e.n); break;
+      case 'crash': sfx.crash(e.n); break;
+      case 'guest': sfx.guest(); break;
+      case 'guestHit': sfx.guestHit(); break;
       case 'lost': sfx.lost(); break;
       case 'failed': mode = 'failed'; endAt = time; drag = null; sfx.failed(); break;
       case 'won': mode = 'won'; endAt = time; drag = null; sfx.won(); finish(); break;
