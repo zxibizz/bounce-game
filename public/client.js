@@ -50,7 +50,7 @@ let mode = 'home', game = null, demo = null, time = 0, endAt = 0, keys = 0;
 let drag = null;   // { id, x0, p0, t0, moved }
 
 // ---------- screen ----------
-let c = null, fresh = true;   // fresh: a new canvas, drawn once even when nothing moves
+let c = null, back = null, fresh = true;   // back: the background's canvas, under the game's; fresh: a new canvas, drawn once even when nothing moves
 const view = createView(), L = view.L;
 // Full density on phones (an iPhone is 3×): at the kit's default of 2× the bricks' edges came out soft next to the
 // page's own text (the owner, 2026-12-08: "the picture is blurry"; Fruit had the same at 2.5×). Up to 4 Mpx — an
@@ -58,8 +58,10 @@ const view = createView(), L = view.L;
 // for that steps the resolution down for the rest of the visit (Quality, kit/shell.js).
 const quality = new Quality();
 function resize() {
-  c = makeCanvas(document.body, c, { maxDpr: 3, maxPx: 4e6, quality: quality.value });
-  view.layout(c, win);
+  const density = { maxDpr: 3, maxPx: 4e6, quality: quality.value };
+  c = makeCanvas(document.body, c, density);
+  back = makeCanvas(document.body, back, { ...density, id: 'back' });   // (the first time it goes first in the page: under)
+  view.layout(c, win, back);
   fresh = true;
 }
 initShell({ resize });
@@ -124,7 +126,7 @@ loop((dt, now) => {
   if (!g) return;
   fresh = false;
   view.draw(c, g, { time, hint: mode === 'play' && game.level === 0 && totalStars() === 0, dim: mode === 'home' ? 0.42 : 0 });
-  if (perf) perf.draw(c.ctx, c.W, c.H, c.dpr, 'v' + VERSION);
+  if (perf) perf.draw(c.ctx, c.W, c.H, c.dpr, `v${VERSION} ${c.dpr.toFixed(2)}x`);   // (the density: Quality may have lowered it)
   const work = performance.now() - t0;
   if (perf) perf.frame(now, work);
   if (mode === 'play' && quality.watch(now - (loop.prev ?? now), work)) resize();

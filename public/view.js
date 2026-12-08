@@ -1,11 +1,13 @@
 // The picture: where the field is on the screen, and the drawing.
 //
-// Lengths are CSS px; the canvas transform carries the density. The background is one cached layer; the bricks are
-// another, painted again only when a brick cracks or breaks. Balls, bonuses and sparks are small sprites painted once
+// Lengths are CSS px; the canvas transform carries the density. The background is drawn once per size on a canvas of
+// its own under the game's (the page composes them: no copy of it in a frame); the bricks are a cached layer over the
+// top of the field only, painted again only when a brick cracks or breaks. A frame stays cheap, so a phone keeps its
+// full density (kit Quality would lower it for a slow frame, and the picture goes soft). Balls, bonuses and sparks are small sprites painted once
 // per size. No shaking of the picture (on a phone it reads as a lag): hits show as flashes, shards and rings.
-import { W, H, BH, PY, PH, SHIELD_Y, DROP_W, DROP_H, TIMES, PALETTE } from './core.js';
+import { W, H, BH, PY, PH, SHIELD_Y, DROP_W, DROP_H, TIMES, PALETTE, TOPY, ROWS } from './core.js';
 
-const TRAIL = 8;
+const TRAIL = 6;
 const FONT = '800 {s}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const ease = (k) => 1 - (1 - k) * (1 - k);
@@ -110,14 +112,14 @@ export function paintBrick(ctx, w, h, b, hp = b.hp) {
     return;
   }
   const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, shade(col, 0.42)); g.addColorStop(0.42, col); g.addColorStop(1, shade(col, -0.3));
+  g.addColorStop(0, shade(col, 0.2)); g.addColorStop(0.35, col); g.addColorStop(1, shade(col, -0.32));
   rr(ctx, 0, 0, w, h, r); ctx.fillStyle = g; ctx.fill();
-  // the gloss on the upper half and a dark lip at the bottom
+  // a narrow gloss along the top and a dark lip at the bottom
   ctx.save(); rr(ctx, 0, 0, w, h, r); ctx.clip();
-  const gl = ctx.createLinearGradient(0, 0, 0, h * 0.55);
-  gl.addColorStop(0, 'rgba(255,255,255,.55)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = gl; rr(ctx, w * 0.06, h * 0.08, w * 0.88, h * 0.42, r * 0.7); ctx.fill();
-  ctx.fillStyle = 'rgba(0,0,0,.16)'; ctx.fillRect(0, h * 0.84, w, h * 0.16);
+  const gl = ctx.createLinearGradient(0, h * 0.08, 0, h * 0.38);
+  gl.addColorStop(0, 'rgba(255,255,255,.5)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gl; rr(ctx, w * 0.08, h * 0.1, w * 0.84, h * 0.28, r * 0.6); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fillRect(0, h * 0.82, w, h * 0.18);
   if (b.kind === 'tough') {
     // a raised inner panel: two hits
     ctx.lineWidth = Math.max(1, h * 0.09);
@@ -145,7 +147,7 @@ export function paintBrick(ctx, w, h, b, hp = b.hp) {
   }
   ctx.restore();
   ctx.lineWidth = Math.max(1, h * 0.05); ctx.strokeStyle = shade(col, -0.5);
-  rr(ctx, 0.5, 0.5, w - 1, h - 1, r); ctx.globalAlpha = 0.55; ctx.stroke(); ctx.globalAlpha = 1;
+  rr(ctx, 0.5, 0.5, w - 1, h - 1, r); ctx.globalAlpha = 0.85; ctx.stroke(); ctx.globalAlpha = 1;
 }
 
 // a level's picture, small (the levels sheet): into a canvas of w × h CSS px
@@ -168,7 +170,7 @@ export function paintThumb(cv, bricks, w, h, dpr) {
 export function createView() {
   // u: px per unit; (fx, fy): the field's top-left; the field goes down to the bottom of the screen
   const L = { w: 0, h: 0, u: 28, fx: 0, fy: 0 };
-  let bg = null, layer = null, layerDirty = true, key = '', dpr = 1;
+  let layer = null, layerDirty = true, key = '', dpr = 1, builtOn = null;
   let ballSprite = null, fireSprite = null, dropSprites = {}, glowSprite = null;
   const parts = [], trails = new WeakMap(), texts = [], bolts = [];
   let flashRed = -9, flashWhite = -9, wonAt = -9, lastGame = null;
@@ -176,8 +178,9 @@ export function createView() {
   const snap = (v) => Math.round(v * dpr) / dpr;
   const off = (w, h) => { const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.ceil(w * dpr)); cv.height = Math.max(1, Math.ceil(h * dpr)); const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr); return { cv, ctx }; };
 
-  function layout(c, win) {
-    dpr = c.dpr;
+  let bgc = null;
+  function layout(c, win, back) {
+    dpr = c.dpr; bgc = back;
     const top = win.top + 58 * win.ui, bottom = win.h - win.insets.b;
     const availW = win.w - win.insets.l - win.insets.r - 20, availH = bottom - top - 12;
     L.w = win.w; L.h = win.h;
@@ -186,30 +189,30 @@ export function createView() {
     // a tall screen: the spare room goes a little above the field, the rest stays under the paddle for the finger
     L.fy = Math.round(top + Math.max(0, (availH - H * L.u) * 0.3));
     const k = [L.u.toFixed(3), c.dpr, c.W, c.H, L.fx, L.fy].join();
-    if (k !== key) { key = k; build(); }
+    if (k !== key || back.cv !== builtOn) { key = k; builtOn = back.cv; build(); }
   }
 
   function build() {
     const u = L.u;
     // the background and the field's frame
-    bg = off(L.w, L.h);
-    const g = bg.ctx;
+    const g = bgc.ctx;
+    g.setTransform(bgc.dpr, 0, 0, bgc.dpr, 0, 0);
     const base = g.createLinearGradient(0, 0, 0, L.h);
     base.addColorStop(0, '#2a1f66'); base.addColorStop(0.55, '#1a1648'); base.addColorStop(1, '#0d0f2c');
     g.fillStyle = base; g.fillRect(0, 0, L.w, L.h);
     const blob = (x, y, r, col) => { const rg = g.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = rg; g.fillRect(x - r, y - r, r * 2, r * 2); };
-    blob(L.w * 0.1, L.h * 0.12, Math.max(L.w, L.h) * 0.55, 'rgba(255,80,170,.30)');
-    blob(L.w * 0.95, L.h * 0.7, Math.max(L.w, L.h) * 0.6, 'rgba(40,190,255,.24)');
-    blob(L.w * 0.5, L.h * 1.05, L.w * 0.7, 'rgba(120,90,255,.25)');
+    blob(L.w * 0.1, L.h * 0.12, Math.max(L.w, L.h) * 0.55, 'rgba(255,80,170,.16)');
+    blob(L.w * 0.95, L.h * 0.7, Math.max(L.w, L.h) * 0.6, 'rgba(40,190,255,.12)');
+    blob(L.w * 0.5, L.h * 1.05, L.w * 0.7, 'rgba(120,90,255,.14)');
     const fx = L.fx, fy = L.fy, fw = W * u;
     // the field: a darker glass, open at the bottom
     const fg = g.createLinearGradient(0, fy, 0, L.h);
-    fg.addColorStop(0, 'rgba(8,6,30,.42)'); fg.addColorStop(1, 'rgba(8,6,30,.12)');
+    fg.addColorStop(0, 'rgba(6,4,24,.62)'); fg.addColorStop(1, 'rgba(6,4,24,.3)');
     g.fillStyle = fg; g.fillRect(fx, fy, fw, L.h - fy);
     // the rails: left, right and the top
     const rail = Math.max(4, u * 0.2);
     const metal = (x0, y0, x1, y1) => { const m = g.createLinearGradient(x0, y0, x1, y1); m.addColorStop(0, '#9fb0ff'); m.addColorStop(0.35, '#f4f6ff'); m.addColorStop(0.6, '#7b86d8'); m.addColorStop(1, '#3d3f8f'); return m; };
-    g.shadowColor = 'rgba(120,160,255,.6)'; g.shadowBlur = u * 0.5;
+    g.shadowColor = 'rgba(120,160,255,.45)'; g.shadowBlur = u * 0.25;
     g.fillStyle = metal(fx - rail, 0, fx, 0); rr(g, fx - rail, fy - rail, rail, L.h - fy + rail * 2, rail / 2); g.fill();
     g.fillStyle = metal(fx + fw + rail, 0, fx + fw, 0); rr(g, fx + fw, fy - rail, rail, L.h - fy + rail * 2, rail / 2); g.fill();
     g.fillStyle = metal(0, fy - rail, 0, fy); rr(g, fx - rail, fy - rail, fw + rail * 2, rail, rail / 2); g.fill();
@@ -218,8 +221,8 @@ export function createView() {
     g.fillStyle = 'rgba(140,170,255,.07)'; g.fillRect(fx, fy + (PY + PH) * u, fw, 2);
     // sprites
     const R = 0.2 * u;
-    ballSprite = sphere(R, ['#ffffff', '#e8f6ff', '#7cc8ff'], 'rgba(140,210,255,.75)');
-    fireSprite = sphere(R, ['#fffbe0', '#ffd23f', '#ff5a1f'], 'rgba(255,120,30,.9)');
+    ballSprite = sphere(R, ['#ffffff', '#d9efff', '#4fa8f0'], 'rgba(140,210,255,.45)');
+    fireSprite = sphere(R, ['#fffbe0', '#ffc21f', '#f0480f'], 'rgba(255,120,30,.6)');
     glowSprite = (() => { const s = off(u * 2, u * 2); const rg = s.ctx.createRadialGradient(u, u, 0, u, u, u); rg.addColorStop(0, 'rgba(255,255,255,1)'); rg.addColorStop(0.25, 'rgba(255,255,255,.5)'); rg.addColorStop(1, 'rgba(255,255,255,0)'); s.ctx.fillStyle = rg; s.ctx.fillRect(0, 0, u * 2, u * 2); return s; })();
     dropSprites = {};
     for (const k in BONUS) dropSprites[k] = pill(k);
@@ -227,7 +230,7 @@ export function createView() {
   }
 
   function sphere(R, cols, glow) {
-    const P = R * 3.2, s = off(P * 2, P * 2), g = s.ctx;
+    const P = R * 2.3, s = off(P * 2, P * 2), g = s.ctx;
     const halo = g.createRadialGradient(P, P, R * 0.5, P, P, P);
     halo.addColorStop(0, glow); halo.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = halo; g.fillRect(0, 0, P * 2, P * 2);
@@ -240,7 +243,7 @@ export function createView() {
   function pill(kind) {
     const u = L.u, w = DROP_W * u, h = DROP_H * u, pad = u * 0.5, s = off(w + pad * 2, h + pad * 2), g = s.ctx, col = BONUS[kind].color;
     g.translate(pad, pad);
-    g.shadowColor = col; g.shadowBlur = u * 0.45;
+    g.shadowColor = col; g.shadowBlur = u * 0.22;
     const gr = g.createLinearGradient(0, 0, 0, h);
     gr.addColorStop(0, shade(col, 0.45)); gr.addColorStop(0.5, col); gr.addColorStop(1, shade(col, -0.35));
     rr(g, 0, 0, w, h, h / 2); g.fillStyle = gr; g.fill();
@@ -253,13 +256,17 @@ export function createView() {
     return { ...s, ox: pad, oy: pad, w, h };
   }
 
+  // the layer covers the field from its top to under the lowest row of bricks
+  const layerBox = () => ({ x: L.fx, y: L.fy, w: W * L.u, h: Math.ceil((TOPY + (ROWS + 1) * BH) * L.u) });
   function paintLayer(game) {
-    if (!layer || layer.cv.width !== Math.ceil(L.w * dpr) || layer.cv.height !== Math.ceil(L.h * dpr)) layer = off(L.w, L.h);
+    const box = layerBox();
+    if (!layer || layer.cv.width !== Math.ceil(box.w * dpr) || layer.cv.height !== Math.ceil(box.h * dpr)) layer = off(box.w, box.h);
     const g = layer.ctx, u = L.u;
-    g.clearRect(0, 0, L.w, L.h);
-    // shadows first, all at once
-    g.fillStyle = 'rgba(0,0,8,.35)';
-    for (const b of game.bricks) if (b.hp > 0) { rr(g, L.fx + b.x * u + u * 0.1, L.fy + b.y * u + u * 0.12, u * 0.92, BH * u * 0.86, u * 0.1); g.fill(); }
+    g.setTransform(dpr, 0, 0, dpr, -box.x * dpr, -box.y * dpr);
+    g.clearRect(box.x, box.y, box.w, box.h);
+    // a tight shadow just under each brick
+    g.fillStyle = 'rgba(0,0,10,.4)';
+    for (const b of game.bricks) if (b.hp > 0) { rr(g, L.fx + b.x * u + u * 0.04, L.fy + b.y * u + u * 0.09, u * 0.92, BH * u * 0.86, u * 0.1); g.fill(); }
     // each brick on whole device pixels: an edge between two pixels is a soft line
     for (const b of game.bricks) if (b.hp > 0) {
       const x0 = snap(L.fx + b.x * u + u * 0.04), y0 = snap(L.fy + b.y * u + u * 0.035);
@@ -351,10 +358,11 @@ export function createView() {
     const dt = Math.min(0.05, Math.max(0, time - lastT)); lastT = time;
     if (game !== lastGame) { lastGame = game; layerDirty = true; }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(bg.cv, 0, 0);
-    ctx.setTransform(c.dpr, 0, 0, c.dpr, 0, 0);
+    ctx.clearRect(0, 0, c.W, c.H);   // the background is the canvas under this one
     if (layerDirty) paintLayer(game);
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(layer.cv, 0, 0); ctx.restore();
+    const box = layerBox();
+    ctx.drawImage(layer.cv, Math.round(box.x * c.dpr), Math.round(box.y * c.dpr));
+    ctx.setTransform(c.dpr, 0, 0, c.dpr, 0, 0);
 
     // bricks just hit flash and swell; gifts shine; bombs glow
     for (const b of game.bricks) {
@@ -426,7 +434,7 @@ export function createView() {
       if (game.state !== 'serve') { tr.xy[tr.head * 2] = b.x; tr.xy[tr.head * 2 + 1] = b.y; tr.head = (tr.head + 1) % TRAIL; tr.n = Math.min(TRAIL, tr.n + 1); } else tr.n = 0;
       for (let j = 0; j < tr.n; j++) {
         const at = (tr.head - tr.n + j + TRAIL) % TRAIL, k = (j + 1) / (tr.n + 1);
-        ctx.globalAlpha = k * (fire ? 0.5 : 0.28);
+        ctx.globalAlpha = k * k * (fire ? 0.45 : 0.22);
         ctx.fillStyle = fire ? (j % 2 ? '#ffb347' : '#ff5a1f') : '#bfe4ff';
         ctx.beginPath(); ctx.arc(X(tr.xy[at * 2]), Y(tr.xy[at * 2 + 1]), b.r * u * (0.45 + 0.55 * k), 0, Math.PI * 2); ctx.fill();
       }
@@ -505,7 +513,7 @@ export function createView() {
   function drawPaddle(ctx, game, time, X, Y) {
     const u = L.u, p = game.paddle, x = X(p.x - p.w / 2), y = Y(PY), w = p.w * u, h = PH * u;
     // a soft light under it
-    ctx.globalAlpha = 0.5; ctx.drawImage(glowSprite.cv, X(p.x) - w * 0.7, y - h, w * 1.4, h * 3); ctx.globalAlpha = 1;
+    ctx.globalAlpha = 0.25; ctx.drawImage(glowSprite.cv, X(p.x) - w * 0.6, y - h * 0.5, w * 1.2, h * 2); ctx.globalAlpha = 1;
     // laser cannons on its ends
     if (game.fx.laser > 0) {
       ctx.fillStyle = '#c92f45';
